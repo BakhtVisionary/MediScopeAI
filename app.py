@@ -1,6 +1,5 @@
 import gradio as gr
 import os
-import tempfile
 import pdfplumber
 import faiss
 import numpy as np
@@ -12,7 +11,7 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 if not GROQ_API_KEY:
     raise ValueError("Please set GROQ_API_KEY in Hugging Face Space secrets.")
 
-client = Groq(api_key=GROQ_API_KEY,)
+client = Groq(api_key=GROQ_API_KEY)
 
 # ------------------ Global Variables ------------------
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -20,11 +19,11 @@ vector_index = None
 chunks = []
 
 # ------------------ Utility Functions ------------------
-def extract_text_from_pdfs(files):
-    """Extract text from uploaded PDFs."""
+def extract_text_from_pdfs(filepaths):
+    """Extract text from uploaded PDFs (paths)."""
     all_texts = []
-    for file in files:
-        with pdfplumber.open(file.name) as pdf:
+    for path in filepaths:
+        with pdfplumber.open(path) as pdf:
             for page in pdf.pages:
                 all_texts.append(page.extract_text() or "")
     return "\n".join(all_texts)
@@ -39,7 +38,6 @@ def chunk_text(text, chunk_size=1000, overlap=200):
     return chunks_list
 
 def build_faiss_index(chunks_list):
-    """Build FAISS index from chunks."""
     embs = embed_model.encode(chunks_list, convert_to_numpy=True, show_progress_bar=False)
     faiss.normalize_L2(embs)
     index = faiss.IndexFlatIP(embs.shape[1])
@@ -67,10 +65,10 @@ def upload_and_index(files):
     
     return f"✅ {len(files)} PDF(s) uploaded. {len(chunks)} text chunks created and indexed!"
 
-def ask_question(query):
+def ask_question(chat_history, query):
     global vector_index, chunks
     if vector_index is None or not chunks:
-        return "⚠️ Please upload and process PDF files first."
+        return chat_history + [["⚠️ Please upload PDF files first.", ""]]
     
     try:
         retrieved = retrieve_chunks(query, vector_index, chunks, top_k=4)
@@ -78,7 +76,7 @@ def ask_question(query):
         
         system = {
             "role": "system",
-            "content": "You are a helpful medical assistant. Use only the given context to answer. If info is missing, say 'I don't know.'"
+            "content": "You are a helpful medical assistant. Use only the provided context to answer."
         }
         user_msg = {
             "role": "user",
@@ -90,11 +88,14 @@ def ask_question(query):
             model="llama-3.3-70b-versatile",
             max_output_tokens=700
         )
-        return response.choices[0].message.content.strip()
+        answer = response.choices[0].message.content.strip()
+        chat_history.append([query, answer])
+        return chat_history
     except Exception as e:
-        return f"⚠️ Groq AI Error: {e}"
+        chat_history.append([query, f"⚠️ Groq AI Error: {e}"])
+        return chat_history
 
-# ------------------ Gen Z–Style UI ------------------
+# ------------------ Gen Z Chat UI ------------------
 custom_css = """
 body {
   background: linear-gradient(135deg, #FFDEE9 0%, #B5FFFC 100%);
@@ -118,23 +119,20 @@ textarea, input { border-radius: 10px !important; border: 2px solid #ddd !import
 """
 
 with gr.Blocks(css=custom_css, title="💊 RAG Medicine Assistant") as app:
-    gr.HTML(
-        "<h1 style='text-align:center; font-size:2.5em; background:linear-gradient(90deg,#6A5ACD,#FF69B4); -webkit-background-clip:text; -webkit-text-fill-color:transparent;'>💊 RAG Medicine Assistant</h1>"
-    )
+    gr.HTML("<h1 style='text-align:center; font-size:2.5em; background:linear-gradient(90deg,#6A5ACD,#FF69B4); -webkit-background-clip:text; -webkit-text-fill-color:transparent;'>💊 RAG Medicine Assistant</h1>")
     gr.Markdown("<p style='text-align:center;'>Upload medicine PDFs and ask questions powered by Groq AI 💬</p>")
 
     with gr.Row():
-        file_upload = gr.File(label="📂 Upload PDF(s)", file_count="multiple", type="file")
+        file_upload = gr.File(label="📂 Upload PDF(s)", file_count="multiple", type="filepath")
         upload_status = gr.Textbox(label="Status", interactive=False)
 
     upload_button = gr.Button("🚀 Process Files", elem_id="upload_button")
     upload_button.click(upload_and_index, inputs=file_upload, outputs=upload_status)
 
-    query_input = gr.Textbox(label="💬 Ask your question", placeholder="e.g., What are the side effects of Paracetamol?")
-    answer_output = gr.Textbox(label="Groq AI Response", lines=8, interactive=False, show_copy_button=True)
-
+    chatbot = gr.Chatbot(label="💬 Chat with Groq").style(height=450)
+    query_input = gr.Textbox(label="Your Question", placeholder="e.g., What are side effects of Paracetamol?")
     ask_button = gr.Button("✨ Ask Groq", elem_id="ask_button")
-    ask_button.click(ask_question, inputs=query_input, outputs=answer_output)
+    ask_button.click(ask_question, inputs=[chatbot, query_input], outputs=chatbot)
 
     gr.HTML("<div style='text-align:center; margin-top:20px; font-size:0.9em;'>Built with ❤️ using Groq LLM, FAISS, and Gradio</div>")
 
