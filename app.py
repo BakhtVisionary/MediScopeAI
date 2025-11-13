@@ -91,33 +91,35 @@ def ask_question(chat_history, query):
 
     if vector_index is None or not chunks:
         chat_history.append({"role":"system","content":"⚠️ Please upload PDF files first."})
-        return chat_history
-    
+        return chat_history, ""
+
     try:
-        retrieved = retrieve_chunks(query, vector_index, chunks, top_k=4)
+        # faster: retrieve top 3 chunks only
+        retrieved = retrieve_chunks(query, vector_index, chunks, top_k=3)
         context = "\n\n".join(retrieved)
-        
+
         system = {"role":"system","content":"You are a helpful medical assistant. Use only the given context."}
         user_msg = {"role":"user","content":f"Question: {query}\n\nContext:\n{context}"}
-        
+
         response = client.chat.completions.create(
             messages=[system, user_msg],
             model="llama-3.3-70b-versatile",
-            max_tokens=700
+            max_tokens=500  # slightly faster response
         )
         answer = response.choices[0].message.content.strip()
-        
+
         # Auto-expand in chat by splitting long answers
         MAX_LEN = 500
         split_answer = [answer[i:i+MAX_LEN] for i in range(0, len(answer), MAX_LEN)]
         for part in split_answer:
             chat_history.append({"role":"assistant","content":part})
         chat_history.append({"role":"user","content":query})
-        
-        return chat_history
+
+        # Clear input for next question
+        return chat_history, ""
     except Exception as e:
         chat_history.append({"role":"assistant","content":f"⚠️ Groq AI Error: {e}"})
-        return chat_history
+        return chat_history, ""
 
 # ------------------ UI ------------------
 custom_css = """
@@ -155,13 +157,13 @@ with gr.Blocks(css=custom_css, title="💊 RAG Medicine Assistant") as app:
     upload_button.click(upload_and_index, inputs=file_upload, outputs=upload_status)
 
     summarize_button = gr.Button("📝 Summarize PDFs", elem_id="summarize_button")
-    summary_box = gr.Textbox(label="PDF Summary", interactive=False)
+    summary_box = gr.Textbox(label="PDF Summary", interactive=False, lines=12, max_lines=20, placeholder="PDF summary will appear here...")
     summarize_button.click(summarize_pdfs, inputs=None, outputs=summary_box)
 
     chatbot = gr.Chatbot(label="💬 Chat with Groq", type="messages", elem_id="chatbox")
     query_input = gr.Textbox(label="Your Question", placeholder="e.g., What are side effects of Paracetamol?")
     ask_button = gr.Button("✨ Ask Groq", elem_id="ask_button")
-    ask_button.click(ask_question, inputs=[chatbot, query_input], outputs=chatbot)
+    ask_button.click(ask_question, inputs=[chatbot, query_input], outputs=[chatbot, query_input])
 
     gr.HTML("<div style='text-align:center; margin-top:20px; font-size:0.9em;'>Built with ❤️ using Groq LLM, FAISS, and Gradio</div>")
 
