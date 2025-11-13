@@ -3,6 +3,7 @@ faiss-cpu
 langchain
 langchain-community
 langchain-groq
+langchain-text-splitters
 PyPDF2
 tiktoken
 sentence-transformers
