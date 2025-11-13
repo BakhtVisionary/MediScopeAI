@@ -83,7 +83,7 @@ def ask_question(chat_history, query):
         response = client.chat.completions.create(
             messages=[system, user_msg],
             model="llama-3.3-70b-versatile",
-            max_output_tokens=700
+            max_tokens=700  # updated from max_output_tokens
         )
         answer = response.choices[0].message.content.strip()
         
