@@ -64,6 +64,26 @@ def upload_and_index(files):
     
     return f"✅ {len(files)} PDF(s) uploaded. {len(chunks)} text chunks created and indexed!"
 
+def summarize_pdfs():
+    global chunks
+    if not chunks:
+        return "⚠️ Upload PDFs first!"
+    
+    context = "\n\n".join(chunks[:10])  # summarize first few chunks
+    system = {"role":"system","content":"You are a medical assistant. Summarize the text concisely."}
+    user_msg = {"role":"user","content":f"Summarize the following content:\n{context}"}
+    
+    try:
+        response = client.chat.completions.create(
+            messages=[system, user_msg],
+            model="llama-3.3-70b-versatile",
+            max_tokens=400
+        )
+        summary = response.choices[0].message.content.strip()
+        return summary
+    except Exception as e:
+        return f"⚠️ Groq AI Error: {e}"
+
 def ask_question(chat_history, query):
     global vector_index, chunks
     if chat_history is None:
@@ -83,18 +103,23 @@ def ask_question(chat_history, query):
         response = client.chat.completions.create(
             messages=[system, user_msg],
             model="llama-3.3-70b-versatile",
-            max_tokens=700  # updated from max_output_tokens
+            max_tokens=700
         )
         answer = response.choices[0].message.content.strip()
         
+        # Auto-expand in chat by splitting long answers
+        MAX_LEN = 500
+        split_answer = [answer[i:i+MAX_LEN] for i in range(0, len(answer), MAX_LEN)]
+        for part in split_answer:
+            chat_history.append({"role":"assistant","content":part})
         chat_history.append({"role":"user","content":query})
-        chat_history.append({"role":"assistant","content":answer})
+        
         return chat_history
     except Exception as e:
         chat_history.append({"role":"assistant","content":f"⚠️ Groq AI Error: {e}"})
         return chat_history
 
-# ------------------ Gen Z Chat UI ------------------
+# ------------------ UI ------------------
 custom_css = """
 body {
   background: linear-gradient(135deg, #FFDEE9 0%, #B5FFFC 100%);
@@ -114,20 +139,24 @@ button {
 button:hover { transform: scale(1.05); }
 #upload_button { background: linear-gradient(45deg, #6A5ACD, #00BFFF) !important; color: white !important; }
 #ask_button { background: linear-gradient(45deg, #FF69B4, #FF4500) !important; color: white !important; }
+#summarize_button { background: linear-gradient(45deg, #32CD32, #00FA9A) !important; color: white !important; }
 textarea, input { border-radius: 10px !important; border: 2px solid #ddd !important; }
 #chatbox { height: 450px; overflow-y: auto; }
 """
 
 with gr.Blocks(css=custom_css, title="💊 RAG Medicine Assistant") as app:
     gr.HTML("<h1 style='text-align:center; font-size:2.5em; background:linear-gradient(90deg,#6A5ACD,#FF69B4); -webkit-background-clip:text; -webkit-text-fill-color:transparent;'>💊 RAG Medicine Assistant</h1>")
-    gr.Markdown("<p style='text-align:center;'>Upload medicine PDFs and ask questions powered by Groq AI 💬</p>")
+    gr.Markdown("<p style='text-align:center;'>Upload medicine PDFs, summarize, and ask questions powered by Groq AI 💬</p>")
 
     with gr.Row():
         file_upload = gr.File(label="📂 Upload PDF(s)", file_count="multiple", type="filepath")
         upload_status = gr.Textbox(label="Status", interactive=False)
-
     upload_button = gr.Button("🚀 Process Files", elem_id="upload_button")
     upload_button.click(upload_and_index, inputs=file_upload, outputs=upload_status)
+
+    summarize_button = gr.Button("📝 Summarize PDFs", elem_id="summarize_button")
+    summary_box = gr.Textbox(label="PDF Summary", interactive=False)
+    summarize_button.click(summarize_pdfs, inputs=None, outputs=summary_box)
 
     chatbot = gr.Chatbot(label="💬 Chat with Groq", type="messages", elem_id="chatbox")
     query_input = gr.Textbox(label="Your Question", placeholder="e.g., What are side effects of Paracetamol?")
