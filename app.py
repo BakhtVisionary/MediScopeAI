@@ -20,7 +20,6 @@ chunks = []
 
 # ------------------ Utility Functions ------------------
 def extract_text_from_pdfs(filepaths):
-    """Extract text from uploaded PDFs (paths)."""
     all_texts = []
     for path in filepaths:
         with pdfplumber.open(path) as pdf:
@@ -67,21 +66,19 @@ def upload_and_index(files):
 
 def ask_question(chat_history, query):
     global vector_index, chunks
+    if chat_history is None:
+        chat_history = []
+
     if vector_index is None or not chunks:
-        return chat_history + [["⚠️ Please upload PDF files first.", ""]]
+        chat_history.append({"role":"system","content":"⚠️ Please upload PDF files first."})
+        return chat_history
     
     try:
         retrieved = retrieve_chunks(query, vector_index, chunks, top_k=4)
         context = "\n\n".join(retrieved)
         
-        system = {
-            "role": "system",
-            "content": "You are a helpful medical assistant. Use only the provided context to answer."
-        }
-        user_msg = {
-            "role": "user",
-            "content": f"Question: {query}\n\nContext:\n{context}"
-        }
+        system = {"role":"system","content":"You are a helpful medical assistant. Use only the given context."}
+        user_msg = {"role":"user","content":f"Question: {query}\n\nContext:\n{context}"}
         
         response = client.chat.completions.create(
             messages=[system, user_msg],
@@ -89,10 +86,12 @@ def ask_question(chat_history, query):
             max_output_tokens=700
         )
         answer = response.choices[0].message.content.strip()
-        chat_history.append([query, answer])
+        
+        chat_history.append({"role":"user","content":query})
+        chat_history.append({"role":"assistant","content":answer})
         return chat_history
     except Exception as e:
-        chat_history.append([query, f"⚠️ Groq AI Error: {e}"])
+        chat_history.append({"role":"assistant","content":f"⚠️ Groq AI Error: {e}"})
         return chat_history
 
 # ------------------ Gen Z Chat UI ------------------
@@ -116,6 +115,7 @@ button:hover { transform: scale(1.05); }
 #upload_button { background: linear-gradient(45deg, #6A5ACD, #00BFFF) !important; color: white !important; }
 #ask_button { background: linear-gradient(45deg, #FF69B4, #FF4500) !important; color: white !important; }
 textarea, input { border-radius: 10px !important; border: 2px solid #ddd !important; }
+#chatbox { height: 450px; overflow-y: auto; }
 """
 
 with gr.Blocks(css=custom_css, title="💊 RAG Medicine Assistant") as app:
@@ -129,7 +129,7 @@ with gr.Blocks(css=custom_css, title="💊 RAG Medicine Assistant") as app:
     upload_button = gr.Button("🚀 Process Files", elem_id="upload_button")
     upload_button.click(upload_and_index, inputs=file_upload, outputs=upload_status)
 
-    chatbot = gr.Chatbot(label="💬 Chat with Groq").style(height=450)
+    chatbot = gr.Chatbot(label="💬 Chat with Groq", type="messages", elem_id="chatbox")
     query_input = gr.Textbox(label="Your Question", placeholder="e.g., What are side effects of Paracetamol?")
     ask_button = gr.Button("✨ Ask Groq", elem_id="ask_button")
     ask_button.click(ask_question, inputs=[chatbot, query_input], outputs=chatbot)
